@@ -52,7 +52,7 @@ async function api(path, method = "GET", body) {
   try {
     res = await fetch(apiRoot + path, {
       method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-      credentials: "include", cache: "no-store", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(30000)
+      credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(30000)
     });
   } catch { throw new Error("서버에 연결하지 못했어요. 연결 상태를 확인하고 다시 시도해 주세요."); }
   const result = await res.json().catch(() => ({}));
@@ -356,6 +356,14 @@ document.addEventListener("keydown", event => {
   }
 });
 async function startEditor() {
+  if (!token) {
+    requireLogin();
+    if (new URLSearchParams(location.search).has("installation_id")) {
+      history.replaceState(null, "", location.pathname);
+      message("GitHub 설치를 마쳤어요. 원래 편집 탭에서 ‘연결 확인’을 누르거나, 이 탭에서 Google로 로그인하세요.");
+    }
+    return;
+  }
   try {
     await api("/api/session");
     await loadCharacter();
@@ -365,3 +373,6 @@ async function startEditor() {
   }
 }
 void startEditor();
+window.addEventListener("pageshow", event => {
+  if (event.persisted && token) void startEditor();
+});
