@@ -105,16 +105,20 @@ Holofoil Rare는 세로 반사광이 움직이는 효과이며, 각 효과의 �
 
 ### 웹에서 글 작성하기
 
-웹에서 글을 작성하려면 사이트 하단의 **글쓰기** 또는 `/admin/`을 엽니다. [Pages CMS](https://app.pagescms.org/DukiChoi/DukiChoi.github.io/master)에서 GitHub 계정으로 로그인합니다.
+웹에서 글을 작성하려면 사이트 하단의 **글쓰기**를 열고 상단의 **사이트 글쓰기**를 누릅니다. [Pages CMS](https://app.pagescms.org/DukiChoi/DukiChoi.github.io/master)에서 GitHub 계정으로 로그인합니다.
 처음에는 GitHub App 연결 화면에서 **Only select repositories → DukiChoi.github.io**만 선택하고, `master` 브랜치를 엽니다.
 **이론 자료 글**은 `_theory/`, **프로그램 소개**는 `_programs/`, 업로드한 이미지는 `assets/uploads/`에 저장됩니다.
 제목·분류·본문·사진을 편집하고 저장하면 GitHub Pages가 다시 배포합니다. CMS의 필드와 미디어 설정은 `.pages.yml`에서 관리합니다.
 HTML 시뮬레이션 강의는 기존대로 코드에서 수정하며, 새 일반 글은 Markdown으로 작성해 같은 이론 자료 트리에 표시합니다.
 
 GitHub 저장소의 쓰기 권한을 가진 계정만 편집할 수 있습니다. 본인 전용으로 쓰려면 다른 저장소 공동 작업자나 Pages CMS 편집자를 초대하지 마세요.
-관리자 안내 페이지의 `noindex`는 검색 노출 설정이며 인증 기능이 아닙니다. 실제 로그인과 저장 권한 검사는 Pages CMS와 GitHub에서 처리합니다.
+관리자 안내 페이지의 `noindex`는 검색 노출 설정이며 인증 기능이 아닙니다. 사이트 글쓰기 권한은 Pages CMS와 GitHub에서 확인합니다.
 비밀번호나 토큰은 이 사이트에 저장하지 않습니다. GitHub 2단계 인증을 켜고 앱 접근 범위는 이 저장소로 제한하세요.
 저장소가 공개되어 있으므로 **게시를 끈 글과 업로드한 이미지도 GitHub에서는 공개**됩니다. 개인정보나 비밀 초안을 올리는 용도로는 사용하지 마세요.
+
+### JPReader 대사 편집
+
+[대사 편집실](https://dukichoi.github.io/admin/)에서 관리자 Google 계정으로 로그인한 뒤 캐릭터와 장면을 고르고 대사 본문을 눌러 수정합니다. **변경 저장**은 비공개 JPReader 저장소의 실제 대사 파일에 커밋합니다. 첫 연결 시 GitHub 설치 화면에서 **Only select repositories → DukiChoi/JPReader**를 고릅니다. 앱은 다음 빌드부터 바뀐 대사를 사용합니다.
 
 ### 프로그램 홍보 페이지 추가하기
 
