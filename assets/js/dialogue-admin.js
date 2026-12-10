@@ -1,6 +1,8 @@
 "use strict";
 
 const apiRoot = "https://jpreader-dialogue-admin.duki-programming.workers.dev";
+const firstParty = location.origin === apiRoot;
+const sessionUpdates = firstParty && typeof BroadcastChannel === "function" ? new BroadcastChannel("jpreader.session") : null;
 const gitRoot = "https://github.com/DukiChoi/JPReader";
 const names = { tango: "탄고쨩", yuzu: "시라베" };
 const kinds = { greeting: "홈 대화", map: "맵 대화", study: "단어장 한마디", location: "장소 안내", outfit: "요일별 복장" };
@@ -15,7 +17,7 @@ const element = (tag, className, text) => {
 };
 
 let character = "tango";
-let token = "";
+let sessionId = "";
 let screen = "gate";
 let role = "", email = "";
 const permissionsPage = () => location.pathname.replace(/\/$/, "") === "/admin/permissions";
@@ -34,11 +36,11 @@ function show(view) {
   const manage = permissionsPage();
   byId("page-title").textContent = manage ? "편집 권한 관리" : "대사 편집실";
   document.title = byId("page-title").textContent + " · JPReader";
-  byId("signed-account").hidden = !token;
-  byId("signed-account").textContent = token ? [email, { admin: "관리자", editor: "편집자", member: "로그인됨" }[role]].filter(Boolean).join(" · ") : "";
-  byId("logout").hidden = !token;
+  byId("signed-account").hidden = !sessionId;
+  byId("signed-account").textContent = sessionId ? [email, { admin: "관리자", editor: "편집자", member: "로그인됨" }[role]].filter(Boolean).join(" · ") : "";
+  byId("logout").hidden = !sessionId;
   byId("editor-nav").hidden = !manage;
-  byId("access-nav").hidden = !token || role !== "admin" || manage;
+  byId("access-nav").hidden = !sessionId || role !== "admin" || manage;
   byId("retry").hidden = true;
 }
 function message(text = "", error = false, commit = "") {
@@ -54,13 +56,16 @@ function message(text = "", error = false, commit = "") {
 }
 async function api(path, method = "GET", body) {
   const headers = {};
-  if (token) headers.Authorization = "Bearer " + token;
+  if (sessionId) {
+    if (firstParty) headers["X-JPReader-Session"] = sessionId;
+    else headers.Authorization = "Bearer " + sessionId;
+  }
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let res;
   try {
     res = await fetch(apiRoot + path, {
       method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-      credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(30000)
+      credentials: firstParty ? "same-origin" : "omit", cache: "no-store", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(30000)
     });
   } catch { throw new Error("서버에 연결하지 못했어요. 연결 상태를 확인하고 다시 시도해 주세요."); }
   const result = await res.json().catch(() => ({}));
@@ -83,9 +88,17 @@ function clearPrivate() {
   clearFilters();
 }
 function requireLogin() {
-  token = ""; role = ""; email = "";
+  sessionId = ""; role = ""; email = "";
   clearPrivate(); show("gate");
   byId("login").disabled = false;
+}
+function useAccount(result) {
+  const id = firstParty ? result.sessionId : (result.token || sessionId);
+  if (!id || !result.authenticated || !["member", "editor", "admin"].includes(result.role)) throw new Error("로그인 정보를 확인하지 못했어요.");
+  if (id === sessionId && role === result.role && email === result.email) return false;
+  clearPrivate();
+  sessionId = id; role = result.role; email = result.email;
+  return true;
 }
 function showWaiting(title, copy, canGoBack = false) {
   show("waiting"); byId("waiting-title").textContent = title;
@@ -99,7 +112,10 @@ function waitForPermission() {
   }
 }
 function problem(err, retry = false) {
-  if (err.status === 401) requireLogin();
+  if (err.status === 401) {
+    requireLogin();
+    if (err.details?.sessionChanged) { void refreshAccess(true); return; }
+  }
   else if (err.status === 403 && err.details?.role) {
     role = err.details.role; clearPrivate(); waitForPermission();
   } else if (err.status === 428 && err.details?.connect && role === "admin") show("connect");
@@ -131,8 +147,14 @@ function returnError(code) {
 }
 async function completeLogin(ticket, verifier) {
   const result = await api("/api/login/complete", "POST", { ticket, verifier });
-  if (!result.token || !result.authenticated || !["member", "editor", "admin"].includes(result.role)) throw new Error("다시 로그인해 주세요.");
-  clearPrivate(); token = result.token; role = result.role; email = result.email;
+  if (firstParty) {
+    try { useAccount(await api("/api/session")); }
+    catch (err) {
+      if (err.status === 401) throw new Error("이 브라우저에서 편집실의 쿠키를 허용한 뒤 다시 로그인해 주세요.");
+      throw err;
+    }
+    sessionUpdates?.postMessage("changed");
+  } else { useAccount(result); }
   await openPage();
 }
 byId("login").addEventListener("click", async () => {
@@ -190,8 +212,9 @@ async function receiveLogin(params) {
 byId("logout").addEventListener("click", async () => {
   if (saving || (hasDrafts() && !confirm("저장하지 않은 문장을 지우고 로그아웃할까요?"))) return;
   try { await api("/api/logout", "POST", {}); }
-  catch (err) { if (err.status !== 401) { problem(err); return; } }
+  catch (err) { if (err.status !== 401 || err.details?.sessionChanged) { problem(err); return; } }
   endLogin(); requireLogin(); message("로그아웃했어요.");
+  sessionUpdates?.postMessage("changed");
 });
 byId("connect-button").addEventListener("click", async () => {
   const popup = openWindow();
@@ -214,7 +237,7 @@ byId("connect-button").addEventListener("click", async () => {
   finally { byId("connect-button").disabled = false; }
 });
 byId("check").addEventListener("click", () => loadCharacter());
-byId("retry").addEventListener("click", () => loadCharacter());
+byId("retry").addEventListener("click", () => screen === "gate" ? refreshAccess(true) : loadCharacter());
 function hasDrafts() { return [...books.values()].some(item => item.drafts.size); }
 window.addEventListener("beforeunload", event => {
   if (hasDrafts()) { event.preventDefault(); event.returnValue = ""; }
@@ -393,14 +416,16 @@ function render() {
   renderList(item, scenes); renderDetails(item, scene); refreshControls(item);
 }
 async function save() {
-  const item = book(), id = character;
+  const item = book(), id = character, run = accountRun;
   if (saving || byId("save").disabled) return;
   saving = true; message(); render();
   try {
     const data = await api("/api/dialogue/" + id, "PATCH", { edits: [...item.drafts.values()] });
+    if (run !== accountRun) return;
     item.drafts.clear(); install(item, data);
     message(data.commit ? names[id] + " 대사 " + data.changed + "개를 GitHub에 저장했어요. 앱에는 다음 빌드부터 반영돼요." : "수정한 문장이 이미 GitHub에 저장돼 있어요.", false, data.commit);
   } catch (err) {
+    if (run !== accountRun) return;
     if (err.status === 409 && Array.isArray(err.details?.conflicts)) {
       for (const conflict of err.details.conflicts) {
         item.conflicts.set(conflict.key, conflict.current);
@@ -440,7 +465,7 @@ function renderRoster(editors) {
   }
 }
 async function loadRoster(method = "GET", address) {
-  if (role !== "admin" || !permissionsPage() || !token) return;
+  if (role !== "admin" || !permissionsPage() || !sessionId) return;
   if (method !== "GET" && rosterBusy) return;
   const run = ++rosterRun, session = accountRun;
   show("permissions"); rosterLock(true); byId("retry-roster").hidden = true; message();
@@ -464,22 +489,28 @@ byId("grant-form").addEventListener("submit", event => {
 byId("retry-roster").addEventListener("click", () => loadRoster());
 async function openPage() {
   message();
-  if (!token) { show("gate"); return; }
+  if (!sessionId) { show("gate"); return; }
   if (permissionsPage() && role === "admin") return loadRoster();
   if (permissionsPage() || role === "member") return waitForPermission();
   return loadCharacter();
 }
 async function refreshAccess(open = false) {
-  if (!token || saving) return;
+  if ((!sessionId && (!firstParty || !open)) || (sessionId && saving)) return;
   const run = accountRun;
   try {
     const result = await api("/api/session");
     if (accountRun !== run) return;
-    const changed = role !== result.role;
-    if (changed) { clearPrivate(); role = result.role; }
-    email = result.email;
-    if (changed || open) await openPage();
-  } catch (err) { if (accountRun === run && (open || err.status === 401)) problem(err); }
+    if (useAccount(result) || open) await openPage();
+  } catch (err) {
+    if (accountRun !== run) return;
+    if (err.status === 401) {
+      const wasSignedIn = Boolean(sessionId);
+      requireLogin(); message(wasSignedIn ? "로그인 기간이 끝났어요. 다시 로그인해 주세요." : "");
+    } else if (open) {
+      if (!sessionId) { show("gate"); byId("login").disabled = false; byId("retry").hidden = false; }
+      message(err.message, true);
+    }
+  }
 }
 for (const id of ["access-nav", "editor-nav", "back-to-edit"]) byId(id).addEventListener("click", event => {
   if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -489,19 +520,32 @@ for (const id of ["access-nav", "editor-nav", "back-to-edit"]) byId(id).addEvent
 });
 byId("refresh-access").addEventListener("click", () => refreshAccess(true));
 window.addEventListener("popstate", () => { void openPage(); });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) void refreshAccess(); });
+sessionUpdates?.addEventListener("message", () => { void refreshAccess(!sessionId); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) void refreshAccess(!sessionId); });
+window.addEventListener("online", () => { void refreshAccess(!sessionId); });
 setInterval(() => { if (!document.hidden) void refreshAccess(); }, 30000);
 window.addEventListener("pageshow", event => { if (event.persisted) void refreshAccess(true); });
 async function startEditor() {
-  requireLogin();
   const params = new URLSearchParams(location.hash.slice(1));
+  // Finish an already-started Pages OAuth return on its original browser channel.
+  if (!firstParty && params.get("jpreader") !== "return") {
+    const destination = new URL(permissionsPage() ? "/admin/permissions/" : "/admin/", apiRoot);
+    if (new URLSearchParams(location.search).has("installation_id")) destination.search = "?installed=1";
+    location.replace(destination.href);
+    return;
+  }
   if (params.get("jpreader") === "return") {
+    requireLogin();
     byId("login").disabled = true;
     try { await receiveLogin(params); }
     catch (err) { requireLogin(); message(err.message, true); }
-  } else if (new URLSearchParams(location.search).has("installation_id")) {
+  } else {
+    const installed = new URLSearchParams(location.search).has("installed");
     history.replaceState(null, "", location.pathname);
-    message("GitHub 설치를 마쳤어요. 원래 편집 탭에서 ‘연결 확인’을 누르거나, 이 탭에서 Google로 로그인하세요.");
+    byId("gate").hidden = true;
+    message("로그인 상태를 확인하고 있어요.");
+    await refreshAccess(true);
+    if (installed && !sessionId) message("GitHub 설치를 마쳤어요. Google로 로그인하면 연결을 확인할 수 있어요.");
   }
 }
 void startEditor();

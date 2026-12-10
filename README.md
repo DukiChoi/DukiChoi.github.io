@@ -118,7 +118,7 @@ GitHub 저장소의 쓰기 권한을 가진 계정만 편집할 수 있습니다
 
 ### JPReader 대사 편집
 
-[대사 편집실](https://dukichoi.github.io/admin/)에서는 누구나 Google 계정으로 로그인할 수 있습니다. 관리자는 [편집 권한 관리](https://dukichoi.github.io/admin/permissions/)에서 Google 이메일로 편집자를 등록하거나 권한을 회수합니다. 등록된 편집자는 캐릭터와 장면을 고르고 대사 본문을 눌러 수정합니다. **변경 저장**은 비공개 JPReader 저장소의 실제 대사 파일에 커밋합니다. 관리자가 처음 저장소를 연결할 때는 GitHub 설치 화면에서 **Only select repositories → DukiChoi/JPReader**를 고릅니다. 앱은 다음 빌드부터 바뀐 대사를 사용합니다.
+[대사 편집실](https://dukichoi.github.io/admin/)에서는 누구나 Google 계정으로 로그인할 수 있습니다. 편집실을 사용하는 동안 30일짜리 로그인이 연장되며, 같은 브라우저로 다시 열면 자동으로 이어집니다. 관리자는 [편집 권한 관리](https://dukichoi.github.io/admin/permissions/)에서 Google 이메일로 편집자를 등록하거나 권한을 회수합니다. 등록된 편집자는 캐릭터와 장면을 고르고 대사 본문을 눌러 수정합니다. **변경 저장**은 비공개 JPReader 저장소의 실제 대사 파일에 커밋합니다. 관리자가 처음 저장소를 연결할 때는 GitHub 설치 화면에서 **Only select repositories → DukiChoi/JPReader**를 고릅니다. 앱은 다음 빌드부터 바뀐 대사를 사용합니다.
 
 ### 프로그램 홍보 페이지 추가하기
 

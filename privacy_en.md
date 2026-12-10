@@ -50,6 +50,8 @@ When you follow an external link, consult that website’s privacy policy.
 
 The website uses localStorage for your theme preference and a cache of program release information. It uses sessionStorage for program card display styles. These values are stored in your browser; the website code does not send them to a separate collection server. Release information is reused for five minutes, which does not mean it is automatically deleted after five minutes. You can remove localStorage through your browser’s site data settings. sessionStorage is removed when the relevant tab session ends.
 
+When you sign in to the dialogue editor, its server stores a login cookie in your browser. The session lasts 30 days and is renewed up to once a day while you use the editor. Signing out ends that browser session.
+
 Advertising providers may separately use cookies or other storage technologies. You can restrict cookies or delete site data in your browser settings, which may affect features or advertising. Opting out of personalized advertising does not remove all ads.
 
 ## Contact and changes

@@ -8,12 +8,12 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src https://jpreader-dialogue-admin.duki-programming.workers.dev; form-action https://github.com; base-uri 'none'; object-src 'none'">
   <title>{{ page.title }} · JPReader</title>
   <link rel="stylesheet" href="/assets/css/dialogue-admin.css?v=3">
-  <script src="/assets/js/dialogue-admin.js?v=3" defer></script>
+  <script src="/assets/js/dialogue-admin.js?v=4" defer></script>
 </head>
 <body>
   <header class="mast">
     <div class="wrap mast-inner">
-      <a class="brand" href="/"><span class="book-mark" aria-hidden="true"></span>DukiChoi</a>
+      <a class="brand" href="https://dukichoi.github.io/"><span class="book-mark" aria-hidden="true"></span>DukiChoi</a>
       <nav aria-label="관리 메뉴">
         <a href="/admin/" id="editor-nav" hidden>대사 편집실</a>
         <a href="/admin/permissions/" id="access-nav" hidden>편집 권한 관리</a>
@@ -29,10 +29,10 @@
     </div>
     <p class="identity" id="signed-account" hidden></p>
     <noscript>로그인하고 대사를 편집하려면 브라우저에서 자바스크립트를 켜 주세요.</noscript>
-    <section id="gate" class="gate" aria-labelledby="gate-title">
+    <section id="gate" class="gate" aria-labelledby="gate-title" hidden>
       <div class="paper-icon" aria-hidden="true"><i></i><i></i><i></i></div>
       <h2 id="gate-title">Google 계정으로 로그인</h2>
-      <p id="gate-copy">Google 계정으로 로그인하세요. 편집 권한을 받으면 캐릭터별 대사를 열고 고칠 수 있어요.</p>
+      <p id="gate-copy">편집 권한을 받은 Google 계정으로 대사를 고칠 수 있어요. 이 브라우저에서는 30일 동안 로그인이 유지되고, 편집실을 사용하면 기간이 연장돼요.</p>
       <div class="actions">
         <button class="primary" type="button" id="login" disabled>Google로 로그인</button>
         <button id="cancel-login" type="button" class="plain" hidden>취소</button>
