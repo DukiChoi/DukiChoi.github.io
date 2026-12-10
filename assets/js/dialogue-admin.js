@@ -17,7 +17,8 @@ const element = (tag, className, text) => {
 let character = "tango";
 let token = "";
 let screen = "gate";
-let loginRun = 0;
+let role = "", email = "";
+const permissionsPage = () => location.pathname.replace(/\/$/, "") === "/admin/permissions";
 let accountRun = 0;
 let saving = false;
 const books = new Map();
@@ -29,15 +30,22 @@ function book() {
 }
 function show(view) {
   screen = view;
-  for (const name of ["gate", "connect", "workspace"]) byId(name).hidden = name !== view;
-  byId("logout").hidden = view === "gate";
+  for (const name of ["gate", "waiting", "permissions", "connect", "workspace"]) byId(name).hidden = name !== view;
+  const manage = permissionsPage();
+  byId("page-title").textContent = manage ? "편집 권한 관리" : "대사 편집실";
+  document.title = byId("page-title").textContent + " · JPReader";
+  byId("signed-account").hidden = !token;
+  byId("signed-account").textContent = token ? [email, { admin: "관리자", editor: "편집자", member: "로그인됨" }[role]].filter(Boolean).join(" · ") : "";
+  byId("logout").hidden = !token;
+  byId("editor-nav").hidden = !manage;
+  byId("access-nav").hidden = !token || role !== "admin" || manage;
   byId("retry").hidden = true;
 }
 function message(text = "", error = false, commit = "") {
   const notice = byId("notice");
   notice.textContent = text;
   notice.classList.toggle("error", error);
-  if (/^[0-9a-f]{40}$/.test(commit)) {
+  if (role === "admin" && /^[0-9a-f]{40}$/.test(commit)) {
     const link = element("a", "", "커밋 보기 ↗");
     link.href = gitRoot + "/commit/" + commit;
     link.target = "_blank"; link.rel = "noopener noreferrer";
@@ -63,15 +71,39 @@ async function api(path, method = "GET", body) {
   }
   return result;
 }
-function requireLogin() {
-  token = "";
+function clearPrivate() {
   accountRun++;
-  show("gate");
+  books.clear();
+  for (const id of ["scene-list", "lines", "conflicts", "editor-roster"]) byId(id).replaceChildren();
+  for (const id of ["scene-title", "scene-meta", "scene-count", "draft-status", "editor-count", "roster-empty"]) byId(id).textContent = "";
+  byId("grant-email").value = "";
+  byId("waiting-copy").textContent = byId("source-file").textContent = "";
+  byId("source-file").hidden = true;
+  byId("source-file").removeAttribute("href");
+  clearFilters();
+}
+function requireLogin() {
+  token = ""; role = ""; email = "";
+  clearPrivate(); show("gate");
   byId("login").disabled = false;
+}
+function showWaiting(title, copy, canGoBack = false) {
+  show("waiting"); byId("waiting-title").textContent = title;
+  byId("waiting-copy").textContent = copy; byId("back-to-edit").hidden = !canGoBack;
+}
+function waitForPermission() {
+  if (permissionsPage() && role === "editor") {
+    showWaiting("관리자만 열 수 있어요", "이 계정으로는 대사 편집실을 이용할 수 있어요.", true);
+  } else {
+    showWaiting("편집 권한이 필요해요", email ? "관리자에게 " + email + " 등록을 요청해 주세요. 등록이 끝나면 권한을 다시 확인할 수 있어요." : "관리자에게 등록할 이메일을 Google 계정에서 인증한 뒤 다시 로그인해 주세요.");
+  }
 }
 function problem(err, retry = false) {
   if (err.status === 401) requireLogin();
-  if (err.status === 428 && err.details?.connect) show("connect");
+  else if (err.status === 403 && err.details?.role) {
+    role = err.details.role; clearPrivate(); waitForPermission();
+  } else if (err.status === 428 && err.details?.connect && role === "admin") show("connect");
+  else if (err.status === 428 && err.details?.waitingForRepository) showWaiting("저장소 연결을 기다리고 있어요", "관리자가 JPReader를 연결하면 여기서 대사를 편집할 수 있어요.");
   message(err.message, true);
   byId("retry").hidden = !retry || screen !== "workspace";
 }
@@ -80,57 +112,86 @@ function openWindow() {
   if (popup) popup.opener = null;
   return popup;
 }
-function resetLogin() {
-  byId("login").disabled = false;
-  byId("auth-link").hidden = byId("cancel-login").hidden = true;
-  byId("auth-link").removeAttribute("href");
+function base64url(bytes) {
+  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
-byId("cancel-login").addEventListener("click", () => { loginRun++; resetLogin(); message(); });
+const fallbackKey = "jpreader.oauth.verifier";
+let pendingLogin;
+function endLogin() {
+  if (pendingLogin) {
+    clearTimeout(pendingLogin.timer);
+    pendingLogin.channel?.close(); pendingLogin.popup?.close();
+    pendingLogin = undefined;
+  }
+  byId("login").disabled = false; byId("cancel-login").hidden = true;
+}
+byId("cancel-login").addEventListener("click", () => { endLogin(); message(); });
+function returnError(code) {
+  return code === "cancelled" ? "로그인을 취소했어요." : "Google 계정을 확인하지 못했어요. 다시 로그인해 주세요.";
+}
+async function completeLogin(ticket, verifier) {
+  const result = await api("/api/login/complete", "POST", { ticket, verifier });
+  if (!result.token || !result.authenticated || !["member", "editor", "admin"].includes(result.role)) throw new Error("다시 로그인해 주세요.");
+  clearPrivate(); token = result.token; role = result.role; email = result.email;
+  await openPage();
+}
 byId("login").addEventListener("click", async () => {
-  const run = ++loginRun;
-  const popup = openWindow();
-  byId("login").disabled = true;
-  byId("cancel-login").hidden = false;
-  message("Google 로그인 창에서 계정을 선택해 주세요.");
+  if (pendingLogin) return;
+  const popup = typeof BroadcastChannel === "function" ? openWindow() : null;
+  const job = { popup };
+  pendingLogin = job; byId("login").disabled = true; byId("cancel-login").hidden = false;
+  message("Google에서 로그인할 계정을 선택해 주세요.");
   try {
-    const start = await api("/api/login", "POST", {});
-    if (run !== loginRun) { popup?.close(); return; }
-    const url = new URL(start.url);
-    if (url.origin !== "https://btc-office-core.duki-programming.workers.dev") throw new Error("로그인 주소를 확인할 수 없어요.");
-    if (popup && !popup.closed) popup.location.href = url.href;
-    byId("auth-link").href = url.href;
-    byId("auth-link").hidden = false;
-    const deadline = Date.now() + 10 * 60000;
-    while (Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 1800));
-      if (run !== loginRun) return;
-      let result;
-      try { result = await api("/api/login/poll", "POST", { attempt: start.attempt }); }
-      catch (err) {
-        if (err.status === 429 || err.status === 503 || !err.status) continue;
-        throw err;
-      }
-      if (run !== loginRun) return;
-      if (result.pending) continue;
-      if (!result.authenticated || !result.token) throw new Error("다시 로그인해 주세요.");
-      token = result.token;
-      accountRun++;
-      resetLogin();
-      popup?.close();
-      await loadCharacter();
-      return;
+    const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
+    const challenge = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+    const mode = popup && !popup.closed ? "popup" : "tab";
+    const { url: address } = await api("/api/login", "POST", { challenge, mode, page: permissionsPage() ? "permissions" : "editor" });
+    if (pendingLogin !== job) return;
+    const url = new URL(address);
+    if (url.origin !== apiRoot || url.pathname !== "/oauth/open") throw new Error("로그인 주소를 확인할 수 없어요.");
+    if (mode === "tab") {
+      sessionStorage.setItem(fallbackKey, JSON.stringify({ verifier, challenge, expires: Date.now() + 12 * 60000 }));
+      location.assign(url.href); return;
     }
-    throw new Error("로그인 시간이 지났어요. 다시 로그인해 주세요.");
-  } catch (err) { if (run === loginRun) { popup?.close(); resetLogin(); message(err.message, true); } }
+    job.channel = new BroadcastChannel("jpreader.login." + challenge);
+    job.channel.onmessage = async event => {
+      const data = event.data;
+      if (pendingLogin !== job || data?.kind !== "return") return;
+      job.channel.postMessage({ kind: "received" });
+      endLogin(); byId("login").disabled = true;
+      try {
+        if (data.error) throw new Error(returnError(data.error));
+        await completeLogin(data.ticket, verifier);
+      } catch (err) { requireLogin(); message(err.message, true); }
+    };
+    job.timer = setTimeout(() => { if (pendingLogin === job) { endLogin(); message("로그인 시간이 지났어요. 다시 로그인해 주세요.", true); } }, 10 * 60000);
+    popup.location.href = url.href;
+  } catch (err) { if (pendingLogin === job) { endLogin(); message(err.message, true); } }
 });
+async function receiveLogin(params) {
+  history.replaceState(null, "", location.pathname);
+  const challenge = params.get("challenge");
+  if (!/^[\w-]{43}$/.test(challenge || "")) throw new Error("로그인을 다시 시작해 주세요.");
+  const ticket = params.get("ticket"), error = params.get("error");
+  if (params.get("mode") === "popup") {
+    const channel = new BroadcastChannel("jpreader.login." + challenge);
+    channel.onmessage = event => { if (event.data?.kind === "received") { channel.close(); window.close(); } };
+    channel.postMessage({ kind: "return", ticket, error });
+    message("로그인을 시작한 탭으로 돌아가 주세요."); byId("login").disabled = false;
+    setTimeout(() => channel.close(), 15000);
+    return;
+  }
+  const saved = JSON.parse(sessionStorage.getItem(fallbackKey) || "null");
+  sessionStorage.removeItem(fallbackKey);
+  if (error) throw new Error(returnError(error));
+  if (!saved || saved.challenge !== challenge || saved.expires < Date.now()) throw new Error("로그인을 시작한 탭에서 다시 시도해 주세요.");
+  await completeLogin(ticket, saved.verifier);
+}
 byId("logout").addEventListener("click", async () => {
   if (saving || (hasDrafts() && !confirm("저장하지 않은 문장을 지우고 로그아웃할까요?"))) return;
   try { await api("/api/logout", "POST", {}); }
   catch (err) { if (err.status !== 401) { problem(err); return; } }
-  books.clear(); byId("scene-list").replaceChildren(); byId("lines").replaceChildren(); byId("conflicts").replaceChildren();
-  byId("scene-title").textContent = byId("scene-meta").textContent = ""; clearFilters();
-  byId("source-file").hidden = true;
-  loginRun++; resetLogin(); requireLogin(); message("로그아웃했어요.");
+  endLogin(); requireLogin(); message("로그아웃했어요.");
 });
 byId("connect-button").addEventListener("click", async () => {
   const popup = openWindow();
@@ -179,9 +240,9 @@ async function loadCharacter() {
     const data = await api("/api/dialogue/" + id);
     if (item.request !== sequence || session !== accountRun) return;
     install(item, data);
-    if (id === character) message(item.conflicts.size ? "서로 다른 수정이 있는 문장을 확인해 주세요." : "", !!item.conflicts.size);
+    if (id === character && !permissionsPage()) message(item.conflicts.size ? "서로 다른 수정이 있는 문장을 확인해 주세요." : "", !!item.conflicts.size);
   } catch (err) {
-    if (item.request === sequence && session === accountRun && id === character) problem(err, true);
+    if (item.request === sequence && session === accountRun && id === character && !permissionsPage()) problem(err, true);
   } finally {
     if (item.request === sequence) item.loading = false;
     if (id === character && screen === "workspace" && session === accountRun) render();
@@ -308,7 +369,11 @@ function renderDetails(item, scene) {
   byId("scene-meta").textContent = scene ? [names[character], kinds[scene.kind], sceneInfo(scene)].filter(Boolean).join("  /  ") : "";
   byId("scene-title").textContent = scene ? title(scene) : item.loading ? "대사를 불러오는 중…" : "장면을 선택해 주세요";
   const file = byId("source-file"); file.hidden = !scene;
-  if (scene) { file.href = gitRoot + "/blob/main/ios/JPReader/Resources/characters/Dialogue/" + character + ".json"; file.textContent = character + ".json ↗"; }
+  if (scene) {
+    if (role === "admin") file.href = gitRoot + "/blob/main/ios/JPReader/Resources/characters/Dialogue/" + character + ".json";
+    else file.removeAttribute("href");
+    file.textContent = character + ".json" + (role === "admin" ? " ↗" : "");
+  }
   renderConflicts(item);
   const fragment = document.createDocumentFragment();
   if (scene) for (const group of scene.groups) {
@@ -355,24 +420,88 @@ document.addEventListener("keydown", event => {
     event.preventDefault(); void save();
   }
 });
-async function startEditor() {
-  if (!token) {
-    requireLogin();
-    if (new URLSearchParams(location.search).has("installation_id")) {
-      history.replaceState(null, "", location.pathname);
-      message("GitHub 설치를 마쳤어요. 원래 편집 탭에서 ‘연결 확인’을 누르거나, 이 탭에서 Google로 로그인하세요.");
-    }
-    return;
+let rosterRun = 0, rosterBusy = false;
+function rosterLock(locked) {
+  rosterBusy = locked;
+  byId("grant-button").disabled = byId("grant-email").disabled = locked;
+  for (const b of byId("editor-roster").querySelectorAll("button")) b.disabled = locked;
+}
+function renderRoster(editors) {
+  const root = byId("editor-roster"); root.replaceChildren();
+  byId("editor-count").textContent = editors.length + "명";
+  byId("roster-empty").textContent = editors.length ? "" : "아직 등록된 편집자가 없어요.";
+  for (const account of editors) {
+    const row = element("li"), remove = element("button", "plain", "권한 회수");
+    remove.type = "button"; remove.setAttribute("aria-label", account.email + " 편집 권한 회수");
+    remove.addEventListener("click", () => {
+      if (confirm(account.email + "의 편집 권한을 회수할까요?")) void loadRoster("DELETE", account.email);
+    });
+    row.append(element("span", "", account.email), remove); root.append(row);
   }
+}
+async function loadRoster(method = "GET", address) {
+  if (role !== "admin" || !permissionsPage() || !token) return;
+  if (method !== "GET" && rosterBusy) return;
+  const run = ++rosterRun, session = accountRun;
+  show("permissions"); rosterLock(true); byId("retry-roster").hidden = true; message();
+  if (method === "GET") byId("roster-empty").textContent = "목록을 불러오는 중이에요.";
   try {
-    await api("/api/session");
-    await loadCharacter();
+    const result = await api("/api/editors", method, address === undefined ? undefined : { email: address });
+    if (run !== rosterRun || session !== accountRun || !permissionsPage()) return;
+    renderRoster(result.editors);
+    if (method === "POST") { byId("grant-email").value = ""; message(address + "에 편집 권한을 부여했어요."); }
+    if (method === "DELETE") message(address + "의 편집 권한을 회수했어요.");
   } catch (err) {
-    requireLogin();
-    if (err.status !== 401) message(err.message, true);
+    if (run !== rosterRun || session !== accountRun || !permissionsPage()) return;
+    if (method === "GET") byId("roster-empty").textContent = "";
+    problem(err); byId("retry-roster").hidden = screen !== "permissions";
+  } finally { if (run === rosterRun) rosterLock(false); }
+}
+byId("grant-form").addEventListener("submit", event => {
+  event.preventDefault();
+  if (byId("grant-form").reportValidity()) void loadRoster("POST", byId("grant-email").value.trim().toLowerCase());
+});
+byId("retry-roster").addEventListener("click", () => loadRoster());
+async function openPage() {
+  message();
+  if (!token) { show("gate"); return; }
+  if (permissionsPage() && role === "admin") return loadRoster();
+  if (permissionsPage() || role === "member") return waitForPermission();
+  return loadCharacter();
+}
+async function refreshAccess(open = false) {
+  if (!token || saving) return;
+  const run = accountRun;
+  try {
+    const result = await api("/api/session");
+    if (accountRun !== run) return;
+    const changed = role !== result.role;
+    if (changed) { clearPrivate(); role = result.role; }
+    email = result.email;
+    if (changed || open) await openPage();
+  } catch (err) { if (accountRun === run && (open || err.status === 401)) problem(err); }
+}
+for (const id of ["access-nav", "editor-nav", "back-to-edit"]) byId(id).addEventListener("click", event => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  if (saving || rosterBusy || location.pathname === event.currentTarget.pathname) return;
+  history.pushState(null, "", event.currentTarget.pathname); void openPage();
+});
+byId("refresh-access").addEventListener("click", () => refreshAccess(true));
+window.addEventListener("popstate", () => { void openPage(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) void refreshAccess(); });
+setInterval(() => { if (!document.hidden) void refreshAccess(); }, 30000);
+window.addEventListener("pageshow", event => { if (event.persisted) void refreshAccess(true); });
+async function startEditor() {
+  requireLogin();
+  const params = new URLSearchParams(location.hash.slice(1));
+  if (params.get("jpreader") === "return") {
+    byId("login").disabled = true;
+    try { await receiveLogin(params); }
+    catch (err) { requireLogin(); message(err.message, true); }
+  } else if (new URLSearchParams(location.search).has("installation_id")) {
+    history.replaceState(null, "", location.pathname);
+    message("GitHub 설치를 마쳤어요. 원래 편집 탭에서 ‘연결 확인’을 누르거나, 이 탭에서 Google로 로그인하세요.");
   }
 }
 void startEditor();
-window.addEventListener("pageshow", event => {
-  if (event.persisted && token) void startEditor();
-});
